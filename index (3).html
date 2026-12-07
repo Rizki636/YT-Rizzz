@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asisten Channel</title>
+<style>
+  :root{--bg:#0f1115;--card:#181b22;--line:#262a34;--txt:#e8eaf0;--mut:#8b91a1;--acc:#4ade80;--warn:#fbbf24;--mc:#65a30d;--ml:#3b82f6}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:20px 16px 60px}
+  h1{font-size:20px;margin:0 0 2px}
+  .sub{color:var(--mut);font-size:13px;margin-bottom:16px}
+  .search{position:sticky;top:0;background:var(--bg);padding:8px 0 10px;z-index:5}
+  input[type=search]{width:100%;padding:13px 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:16px;outline:none}
+  input[type=search]:focus{border-color:var(--acc)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  .chip{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--mut);font-size:13px;cursor:pointer;user-select:none}
+  .chip.on{color:#05210f;background:var(--acc);border-color:var(--acc);font-weight:600}
+  select{margin-left:auto;background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px}
+  .stats{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--mut)}
+  .stat b{display:block;font-size:18px;color:var(--txt)}
+  .verdict{margin:12px 0;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:14px}
+  .verdict.yes{border-color:var(--warn)} .verdict.no{border-color:var(--acc)}
+  h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:18px 0 8px}
+  .v{display:flex;gap:12px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card);margin-bottom:8px;text-decoration:none;color:inherit}
+  .v:hover{border-color:#3a4050}
+  .th{width:128px;aspect-ratio:16/9;border-radius:8px;object-fit:cover;background:#222;flex:none}
+  .t{font-weight:600;font-size:14.5px;line-height:1.35}
+  .m{color:var(--mut);font-size:12px;margin-top:4px}
+  mark{background:rgba(74,222,128,.25);color:inherit;border-radius:3px;padding:0 1px}
+  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:6px;margin-right:4px;color:#fff}
+  .tag.mc{background:var(--mc)} .tag.ml{background:var(--ml)} .tag.x{background:#555}
+  .empty{color:var(--mut);text-align:center;padding:40px 0}
+  .more{display:block;margin:12px auto;padding:9px 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--txt);cursor:pointer}
+  @media(max-width:520px){.th{width:104px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎮 Asisten Channel</h1>
+  <div class="sub" id="sub">Memuat data…</div>
+
+  <div class="search">
+    <input id="q" type="search" placeholder="Cari judul / ide konten, mis. “ml hero fanny tutorial”" autocomplete="off">
+    <div class="row" id="chips"></div>
+  </div>
+
+  <div class="stats" id="stats"></div>
+  <div id="verdict"></div>
+  <div id="out"></div>
+</div>
+
+<script>
+/* ================= PENGATURAN (edit di sini) ================= */
+const API_URL = ""; // <- tempel URL Web App Apps Script (…/exec). Kosong = pakai data contoh.
+
+// Kategori otomatis dari judul. Tambah game/kata kunci sesuka hati.
+const CATEGORIES = [
+  { key: "mc", label: "Minecraft",        words: ["minecraft", "mcpe", "mc", "bedrock", "survival", "creeper"] },
+  { key: "ml", label: "Mobile Legends",   words: ["ml", "mlbb", "mobile legends", "mobile legend", "rank", "mythic", "skin", "hero"] },
+];
+// Kata yang dianggap sama saat mencari (kiri -> kanan)
+const ALIASES = [
+  ["mobile legends", "mobile legend", "mlbb", "ml"],
+  ["minecraft", "mcpe"],
+];
+const STOPWORDS = new Set("yang dan di ke dari untuk ini itu ada dengan aku ku kamu kita the a of to in is on for video konten".split(" "));
+const PAGE = 40;
+/* ============================================================== */
+
+const $ = s => document.querySelector(s);
+let ALL = [], cat = "all", typ = "all", shown = PAGE;
+
+const norm = s => {
+  s = (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  ALIASES.forEach(g => { const to = g[g.length - 1];
+    g.slice(0, -1).forEach(a => { s = s.replace(new RegExp("\\b" + a + "\\b", "g"), to); }); });
+  return s.replace(/[^a-z0-9]+/g, " ").trim();
+};
+const toks = s => norm(s).split(" ").filter(w => w && !STOPWORDS.has(w));
+const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtDate = d => new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+const fmtDur = s => { const m = Math.floor(s / 60), r = s % 60; return s >= 3600 ? `${Math.floor(s/3600)}:${String(m%60).padStart(2,"0")}:${String(r).padStart(2,"0")}` : `${m}:${String(r).padStart(2,"0")}`; };
+
+function prep(v) {
+  v._t = toks(v.title); v._n = norm(v.title);
+  const set = new Set(v._t);
+  v._cats = CATEGORIES.filter(c => c.words.some(w => w.includes(" ") ? v._n.includes(norm(w)) : set.has(norm(w)))).map(c => c.key);
+  v._d = new Set(toks((v.description || '') + ' ' + (v.tags || '')));
+  v._ts = +new Date(v.publishedAt); v.type = v.type || 'video';
+  return v;
+}
+
+function score(q, v) {
+  if (!q.length) return 1;
+  let hit = 0;
+  const m = (arr, w) => arr.some(t => t === w || (w.length >= 3 && t.startsWith(w)) || (w.length >= 4 && t.includes(w)));
+  const dArr = [...v._d]; let th = 0;
+  q.forEach(w => { if (m(v._t, w)) { hit++; th++; } else if (m(dArr, w)) hit++; });
+  v._inTitle = th === q.length;
+  return hit / q.length;
+}
+
+function highlight(title, raw) {
+  let h = esc(title);
+  raw.toLowerCase().split(/\s+/).filter(w => w.length > 1).forEach(w => {
+    h = h.replace(new RegExp("(" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")(?![^<]*>)", "gi"), "<mark>$1</mark>");
+  });
+  return h;
+}
+
+function card(v, raw) {
+  const tags = v._cats.map(k => { const c = CATEGORIES.find(c => c.key === k); return `<span class="tag ${k}">${esc(c.label)}</span>`; }).join("");
+  const ty = v.type === 'short' ? '<span class="tag x">Shorts</span>' : v.type === 'live' ? '<span class="tag x">Live</span>' : '';
+  const dn = (raw.trim() && v._inTitle === false) ? '<span class="tag x">di deskripsi/tag</span>' : '';
+  return `<a class="v" href="https://youtu.be/${v.id}" target="_blank" rel="noopener">
+    <img class="th" loading="lazy" src="https://i.ytimg.com/vi/${v.id}/mqdefault.jpg" alt="">
+    <div><div class="t">${highlight(v.title, raw)}</div>
+    <div class="m">${ty}${tags}${dn}${fmtDate(v.publishedAt)} · ${Number(v.views).toLocaleString("id-ID")} views · ${fmtDur(v.duration)}</div></div></a>`;
+}
+
+function sortFn() {
+  const s = $("#sort") ? $("#sort").value : "new";
+  return s === "old" ? (a, b) => a._ts - b._ts : s === "views" ? (a, b) => b.views - a.views : (a, b) => b._ts - a._ts;
+}
+
+function render() {
+  const raw = $("#q").value, q = toks(raw), sf = sortFn();
+  const base = ALL.filter(v => (cat === "all" || v._cats.includes(cat)) && (typ === "all" || v.type === typ));
+  const out = $("#out"), ver = $("#verdict");
+  let html = "", full = [], part = [];
+
+  if (!q.length) {
+    full = base.slice().sort(sf); ver.innerHTML = "";
+  } else {
+    const sc = base.map(v => [v, score(q, v)]);
+    full = sc.filter(x => x[1] === 1).map(x => x[0]).sort(sf);
+    if (q.length >= 2) part = sc.filter(x => x[1] >= 0.5 && x[1] < 1).sort((a, b) => b[1] - a[1] || b[0]._ts - a[0]._ts).map(x => x[0]).slice(0, 15);
+    ver.innerHTML = full.length
+      ? `<div class="verdict yes">⚠️ <b>${full.length} video</b> cocok dengan semua kata kunci — kemungkinan idemu sudah pernah dibuat. Terbaru: ${fmtDate(Math.max(...full.map(v => v._ts)))}.</div>`
+      : part.length
+        ? `<div class="verdict">🤔 Tidak ada yang cocok semua kata kunci, tapi ada <b>${part.length} video mirip sebagian</b> (lihat di bawah).</div>`
+        : `<div class="verdict no">✅ Belum ada video dengan kata kunci itu. Aman untuk dibuat!</div>`;
+  }
+
+  if (full.length) {
+    html += (q.length ? `<h3>Cocok semua kata kunci (${full.length})</h3>` : `<h3>${full.length} video</h3>`);
+    html += full.slice(0, shown).map(v => card(v, raw)).join("");
+    if (full.length > shown) html += `<button class="more" id="more">Tampilkan lagi (${full.length - shown})</button>`;
+  }
+  if (part.length) html += `<h3>Mirip sebagian</h3>` + part.map(v => card(v, raw)).join("");
+  if (!full.length && !part.length && !q.length) html = `<div class="empty">Belum ada data video.</div>`;
+  out.innerHTML = html;
+  const more = $("#more"); if (more) more.onclick = () => { shown += PAGE; render(); };
+}
+
+function buildUI() {
+  const chips = [{ key: "all", label: "Semua" }, ...CATEGORIES].map(c =>
+    `<span class="chip ${c.key === cat ? "on" : ""}" data-k="${c.key}">${esc(c.label)}</span>`).join("");
+  const types = [["all","Semua jenis"],["short","Shorts"],["video","Video"],["live","Live"]].map(([k,l]) =>
+    `<span class="chip t ${k === typ ? "on" : ""}" data-t="${k}">${l}</span>`).join("");
+  $("#chips").innerHTML = chips + types + `<select id="sort"><option value="new">Terbaru</option><option value="old">Terlama</option><option value="views">Views terbanyak</option></select>`;
+  $("#chips").onclick = e => { const d = e.target.dataset || {}; shown = PAGE;
+    if (d.k) { cat = d.k; document.querySelectorAll(".chip:not(.t)").forEach(c => c.classList.toggle("on", c.dataset.k === d.k)); }
+    else if (d.t) { typ = d.t; document.querySelectorAll(".chip.t").forEach(c => c.classList.toggle("on", c.dataset.t === d.t)); }
+    else return; render(); };
+  $("#sort").onchange = () => { shown = PAGE; render(); };
+
+  const counts = CATEGORIES.map(c => `<div class="stat"><b>${ALL.filter(v => v._cats.includes(c.key)).length}</b>${esc(c.label)}</div>`).join("");
+  $("#stats").innerHTML = `<div class="stat"><b>${ALL.length}</b>Total</div><div class="stat"><b>${ALL.filter(v => v.type === "short").length}</b>Shorts</div>` + counts;
+}
+
+function load(data, fromCache) {
+  ALL = (data.videos || []).map(prep);
+  $("#sub").textContent = `${ALL.length} video` + (data.updatedAt ? ` · diperbarui ${fmtDate(data.updatedAt)}` : "") + (fromCache ? " · (cache)" : "");
+  buildUI(); render();
+}
+
+let t; $("#q").addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { shown = PAGE; render(); }, 120); });
+
+(async function init() {
+  if (!API_URL) {
+    $("#sub").textContent = "Mode contoh — isi API_URL di index.html untuk memakai data channelmu";
+    load({ videos: [
+      { id: "dQw4w9WgXcQ", title: "Cara Push Rank Mythic Pakai Hero Fanny - Mobile Legends", publishedAt: "2025-03-02", views: 12000, duration: 612, type: "video" },
+      { id: "9bZkp7q19f0", title: "Survival Minecraft #1 - Awal Petualangan", publishedAt: "2024-08-10", views: 5400, duration: 905, type: "video" },
+      { id: "kJQP7kiw5Fk", title: "MLBB Tutorial Gusion Combo Cepat", publishedAt: "2024-11-21", views: 8800, duration: 40, type: "short" },
+    ] }); return;
+  }
+  try { const c = localStorage.getItem("yt_cache"); if (c) load(JSON.parse(c), true); } catch (e) {}
+  try {
+    const r = await fetch(API_URL); const d = await r.json();
+    load(d, false);
+    try { localStorage.setItem("yt_cache", JSON.stringify(d)); } catch (e) {}
+  } catch (e) { if (!ALL.length) $("#sub").textContent = "Gagal memuat data: " + e.message; }
+})();
+</script>
+</body>
+</html>
